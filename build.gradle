@@ -20,6 +20,11 @@ minecraft {
     runs {
         configureEach {
             workingDir.convention layout.projectDirectory.dir('run')
+            // Keep memory modest so a client can run next to other instances.
+            jvmArgs '-Xms1G', '-Xmx3G'
+            // Dependency mods ship SRG-named mixin refmaps; remap them to the official names used in dev.
+            systemProperty 'mixin.env.remapRefMap', 'true'
+            systemProperty 'mixin.env.refMapRemappingFile', layout.buildDirectory.file('srgToOfficial.srg').get().asFile.absolutePath
         }
 
         register('client') {
@@ -59,12 +64,16 @@ dependencies {
     // Third-party mods are published with SRG names; renamer maps them to the names we compile against.
     implementation(renamer.dependency("com.simibubi.create:create-1.20.1:${create_version}:slim"))
     implementation(renamer.dependency("maven.modrinth:VTnHoofC:${liteminer_version}"))
-    // Create bundles Registrate in its full jar; only needed here for AllItems' ItemEntry types.
-    compileOnly(renamer.dependency("com.tterrag.registrate:Registrate:${registrate_version}"))
+    // Create bundles Registrate in its full jar; needed for AllItems' ItemEntry types and for local runs.
+    implementation(renamer.dependency("com.tterrag.registrate:Registrate:${registrate_version}"))
 
     // Liteminer 4.x requires Amber and Konfig; include them in local runs only.
     runtimeOnly(renamer.dependency("maven.modrinth:vjGZJDu5:${amber_version}"))
     runtimeOnly(renamer.dependency("maven.modrinth:konfig:${konfig_version}"))
+    // Create's slim jar leaves out the libraries it bundles; add them for local runs.
+    runtimeOnly(renamer.dependency("dev.engine-room.flywheel:flywheel-forge-1.20.1:${flywheel_version}"))
+    runtimeOnly(renamer.dependency("net.createmod.ponder:Ponder-Forge-1.20.1:${ponder_version}"))
+    runtimeOnly("io.github.llamalad7:mixinextras-forge:0.4.1")
 }
 
 tasks.named('processResources', ProcessResources) {
@@ -105,6 +114,41 @@ tasks.named('jar', Jar) {
 }
 
 renamer.mappings.from minecraft.dependency.toSrgFile
+
+// Builds an SRG -> official mapping file (SRG format) for Mixin's refmap remapper in dev runs.
+def srgMappingFiles = files(minecraft.dependency.toSrgFile)
+def srgToOfficial = layout.buildDirectory.file('srgToOfficial.srg')
+def createSrgToOfficial = tasks.register('createSrgToOfficial') {
+    inputs.files(srgMappingFiles)
+    outputs.file(srgToOfficial)
+    doLast {
+        def input = srgMappingFiles.singleFile
+        def stream = new FileInputStream(input)
+        def reader = new BufferedReader(new InputStreamReader(
+                input.name.endsWith('.gz') ? new java.util.zip.GZIPInputStream(stream) : stream, 'UTF-8'))
+        def out = srgToOfficial.get().asFile
+        out.parentFile.mkdirs()
+        out.withWriter('UTF-8') { w ->
+            String owner = null
+            reader.eachLine { line ->
+                if (line.startsWith('tsrg') || line.isBlank()) return
+                if (!line.startsWith('\t')) {
+                    owner = line.split(' ')[0]
+                    w.write("CL: ${owner} ${owner}\n")
+                } else if (!line.startsWith('\t\t')) {
+                    def parts = line.trim().split(' ')
+                    if (parts.length == 3 && parts[0] != parts[2]) {
+                        w.write("MD: ${owner}/${parts[2]} ${parts[1]} ${owner}/${parts[0]} ${parts[1]}\n")
+                    } else if (parts.length == 2 && parts[0] != parts[1]) {
+                        w.write("FD: ${owner}/${parts[1]} ${owner}/${parts[0]}\n")
+                    }
+                }
+            }
+        }
+        reader.close()
+    }
+}
+tasks.matching { it.name.startsWith('run') }.configureEach { dependsOn createSrgToOfficial }
 
 // Creates 'renameJar': the SRG-named jar to ship, e.g. createliteminercompat-1.1.0.jar
 renamer.classes(tasks.named('jar', Jar)) {
