@@ -73,6 +73,8 @@ runs {
         systemProperty 'forge.logging.console.level', 'debug'
 
         workingDirectory project.layout.projectDirectory.dir('run').dir(name)
+        // Keep memory modest so a client can run next to other instances.
+        jvmArguments.addAll '-Xms1G', '-Xmx3G'
 
         modSource project.sourceSets.main
     }
@@ -128,6 +130,10 @@ dependencies {
     // Liteminer 4.x requires Amber and Konfig; include them in local runs only.
     localRuntime("maven.modrinth:vjGZJDu5:${amber_version}") { transitive = false }
     localRuntime("maven.modrinth:konfig:${konfig_version}") { transitive = false }
+    // Create's slim jar leaves out the libraries it bundles; add them for local runs.
+    localRuntime("dev.engine-room.flywheel:flywheel-neoforge-1.21.1:${flywheel_version}") { transitive = false }
+    localRuntime("net.createmod.ponder:ponder-neoforge:${ponder_version}") { transitive = false }
+    localRuntime('com.tterrag.registrate:Registrate:MC1.21-1.3.0+67') { transitive = false }
 
     // Example optional mod dependency with JEI
     // The JEI API is declared for compile time use, while the full JEI artifact is used at runtime
