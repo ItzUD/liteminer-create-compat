@@ -7,16 +7,13 @@ import com.iamkaf.liteminer.api.shape.LiteminerShape;
 import com.mojang.logging.LogUtils;
 import com.simibubi.create.AllItems;
 import com.simibubi.create.AllRecipeTypes;
+import com.simibubi.create.AllTags;
 import com.simibubi.create.content.equipment.wrench.IWrenchable;
 import com.simibubi.create.content.kinetics.deployer.ManualApplicationRecipe;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.component.DataComponents;
-import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.tags.TagKey;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.ItemStack;
@@ -24,16 +21,15 @@ import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
-import net.neoforged.neoforge.common.NeoForge;
-import net.neoforged.neoforge.common.Tags;
-import net.neoforged.neoforge.common.util.FakePlayer;
-import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
-import net.neoforged.neoforge.items.wrapper.RecipeWrapper;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.common.util.FakePlayer;
+import net.minecraftforge.event.entity.player.PlayerInteractEvent;
+import net.minecraftforge.eventbus.api.Event;
+import net.minecraftforge.items.wrapper.RecipeWrapper;
 
 import org.slf4j.Logger;
 
@@ -52,11 +48,6 @@ import java.util.Optional;
 public final class LiteminerCreateHandler {
 
     private static final Logger LOGGER = LogUtils.getLogger();
-
-    private static final TagKey<Block> WRENCH_PICKUP = TagKey.create(
-            Registries.BLOCK,
-            ResourceLocation.fromNamespaceAndPath("create", "wrench_pickup")
-    );
 
     /** Set while we post our own synthetic click events, so our listeners ignore them. */
     private static boolean replaying;
@@ -140,7 +131,7 @@ public final class LiteminerCreateHandler {
                     }
                     continue;
                 }
-                if (replay.getUseItem().isFalse()) {
+                if (replay.getUseItem() == Event.Result.DENY) {
                     continue;
                 }
 
@@ -158,7 +149,7 @@ public final class LiteminerCreateHandler {
     }
 
     private static boolean isWrench(ItemStack stack) {
-        return !stack.isEmpty() && (AllItems.WRENCH.isIn(stack) || stack.is(Tags.Items.TOOLS_WRENCH));
+        return !stack.isEmpty() && (AllItems.WRENCH.isIn(stack) || AllTags.AllItemTags.WRENCH.matches(stack));
     }
 
     private static boolean isSupportedWrenchTarget(ItemStack wrench, BlockState state, boolean sneaking) {
@@ -169,7 +160,7 @@ public final class LiteminerCreateHandler {
             return true;
         }
         // Picking up non-Create blocks (wrench_pickup tag) is a feature of Create's own wrench only.
-        return sneaking && AllItems.WRENCH.isIn(wrench) && state.is(WRENCH_PICKUP);
+        return sneaking && AllItems.WRENCH.isIn(wrench) && AllTags.AllBlockTags.WRENCH_PICKUP.matches(state);
     }
 
     private static InteractionResult useWrench(ServerPlayer player, InteractionHand hand, BlockPos pos, Direction face) {
@@ -261,12 +252,13 @@ public final class LiteminerCreateHandler {
 
     /** True if using the held item once more still leaves at least one use for the origin block. */
     private static boolean hasUseToSpare(ServerPlayer player, ItemStack stack, ManualApplicationRecipe recipe) {
-        if (player.isCreative() || recipe.shouldKeepHeldItem() || stack.has(DataComponents.UNBREAKABLE)) {
+        if (player.isCreative() || recipe.shouldKeepHeldItem()) {
             return true;
         }
-        if (stack.isDamageableItem()) {
-            // Create damages tools by 1 per application instead of consuming them.
-            return stack.getMaxDamage() - stack.getDamageValue() > 1;
+        if (stack.getMaxDamage() > 0) {
+            // Create damages tools by 1 per application instead of consuming them;
+            // unbreakable tools never lose durability.
+            return !stack.isDamageableItem() || stack.getMaxDamage() - stack.getDamageValue() > 1;
         }
         return stack.getCount() > 1;
     }
@@ -284,7 +276,6 @@ public final class LiteminerCreateHandler {
         return level.getRecipeManager()
                 .getAllRecipesFor(type)
                 .stream()
-                .map(holder -> holder.value())
                 .filter(ManualApplicationRecipe.class::isInstance)
                 .map(ManualApplicationRecipe.class::cast)
                 .filter(recipe -> recipe.testBlock(state) && recipe.getRequiredHeldItem().test(held))
@@ -336,7 +327,7 @@ public final class LiteminerCreateHandler {
                 new PlayerInteractEvent.RightClickBlock(player, hand, pos, hitAt(pos, face));
         replaying = true;
         try {
-            NeoForge.EVENT_BUS.post(replay);
+            MinecraftForge.EVENT_BUS.post(replay);
         } finally {
             replaying = false;
         }
